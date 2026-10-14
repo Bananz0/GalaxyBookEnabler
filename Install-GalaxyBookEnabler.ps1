@@ -64,7 +64,7 @@ param(
     [switch]$UpgradeSSE,
     [switch]$UpdateSettings,
     [switch]$FullyAutonomous,
-    [ValidateSet("Install", "UpdateSettings", "UpgradeSSE", "UninstallAll", "Cancel")]
+    [ValidateSet("Install", "UpdateSettings", "UpgradeSSE", "UninstallAll", "InstallBudsAutoSwitch", "UninstallBudsAutoSwitch", "Cancel")]
     [string]$AutonomousAction = "Install",
     [string]$AutonomousModel,
     [ValidateSet("Core", "Recommended", "RecommendedPlus", "Full", "Everything", "Custom", "Skip")]
@@ -80,6 +80,7 @@ param(
     [bool]$AutonomousDisableOriginalService = $true,
     [bool]$AutonomousConfirmPackages = $true,
     [bool]$AutonomousCreateAiSelectShortcut = $false,
+    [bool]$AutonomousInstallBudsAutoSwitch = $false,
     [bool]$AutonomousPreserveLegacy = $true,
     [ValidateSet("Locale", "GeoIp")]
     [string]$AutonomousRegionSource = "Locale",
@@ -7782,6 +7783,758 @@ Write-Log "Script finished"
     }
 }
 
+# ==================== GALAXY BUDS AUTO SWITCH HELPER ====================
+# PC-side auto switch for Galaxy Buds (Issue #125). Samsung's own trigger lives inside SSSE and never
+# fires on some non-Samsung hardware, so the Buds switch to the phone but never come back. The helper
+# below connects them when this PC starts playing audio. Source of truth: tools\BudsAutoSwitch.ps1
+# (tests\BudsAutoSwitch.Tests.ps1 verifies the embedded copy matches it).
+
+function New-BudsAutoSwitchScript {
+    param(
+        [string]$OutputPath,
+        [bool]$TestMode = $false
+    )
+
+    $scriptContent = @'
+<#
+.SYNOPSIS
+    PC-side Galaxy Buds auto switch helper for Galaxy Book Enabler.
+
+.DESCRIPTION
+    Samsung's Buds auto switch relies on a trigger inside the System Support Engine that never
+    fires on some non-Samsung PCs: the Buds happily switch to the phone, but never come back to
+    the PC when it starts playing audio. This helper closes that gap from the PC side:
+
+      1. Polls CoreAudio for application audio sessions on the default output device.
+      2. When audio starts and the Buds are not connected to this PC, asks Windows to connect
+         them (A2DP stereo + HFP hands-free), exactly like pressing "Connect" in Settings.
+      3. Once their stereo endpoint is active, makes it the default output so the sound really
+         goes to the Buds (Windows sometimes leaves the speakers as the default device).
+
+    The phone -> Buds direction is handled by the phone itself (Galaxy Wearable: "Auto switch
+    Buds" / "Seamless earbud connection"). Keep those enabled.
+
+    Runs as the logged-in user, no elevation needed, and only uses public Windows APIs plus the
+    default-device switch the Sound control panel itself uses. Install it as a logon task with
+    Install-BudsAutoSwitch.ps1 (next to this file) or via Install-GalaxyBookEnabler.ps1.
+
+.PARAMETER DeviceName
+    Wildcard matched against paired Bluetooth device names. Default: '*Buds*'.
+
+.PARAMETER BudsAddress
+    One or more classic Bluetooth addresses (hex, e.g. 5CD33D9FB676 or 5C:D3:3D:9F:B6:76).
+    Overrides -DeviceName.
+
+.PARAMETER SilenceSeconds
+    Seconds of silence required before the next audio start counts as a new "start" (default 4).
+
+.PARAMETER CooldownSeconds
+    Minimum seconds between two connect attempts (default 20).
+
+.PARAMETER PollMilliseconds
+    How often audio sessions are sampled (default 700).
+
+.PARAMETER NoDefaultSwitch
+    Only connect the Buds; never change the default output device.
+
+.PARAMETER LogPath
+    Log file. Default: <script folder>\Logs\BudsAutoSwitch.log (rotated at 1 MB).
+
+.PARAMETER Once
+    Print a diagnostic snapshot (paired Buds, connection state, endpoint, audio sessions) and exit.
+    Use this when reporting issues.
+
+.EXAMPLE
+    .\BudsAutoSwitch.ps1 -Once
+    Shows what the helper sees without starting the background loop.
+
+.EXAMPLE
+    .\BudsAutoSwitch.ps1 -BudsAddress 5C:D3:3D:9F:B6:76
+    Watches a specific pair of Buds instead of every paired device named *Buds*.
+#>
+[CmdletBinding()]
+param(
+    [string]$DeviceName = '*Buds*',
+    [string[]]$BudsAddress,
+    [int]$SilenceSeconds = 4,
+    [int]$CooldownSeconds = 20,
+    [int]$PollMilliseconds = 700,
+    [switch]$NoDefaultSwitch,
+    [string]$LogPath,
+    [switch]$Once
+)
+
+$ErrorActionPreference = 'Stop'
+
+# One helper per user session is plenty.
+$script:InstanceMutex = New-Object System.Threading.Mutex($false, 'Local\GalaxyBookEnabler.BudsAutoSwitch')
+if (-not $Once -and -not $script:InstanceMutex.WaitOne(0)) {
+    Write-Host 'BudsAutoSwitch is already running in this session.'
+    exit 0
+}
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+// Classic Bluetooth (bthprops.cpl): enumerate paired devices, query connection state and
+// enable/disable the A2DP / HFP services, which is what makes Windows (re)connect a headset.
+public static class BtSvc {
+    [StructLayout(LayoutKind.Sequential)] public struct SYSTEMTIME { public ushort y, m, dow, d, h, mi, s, ms; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct BLUETOOTH_DEVICE_INFO {
+        public uint dwSize; public ulong Address; public uint ulClassofDevice;
+        public int fConnected; public int fRemembered; public int fAuthenticated;
+        public SYSTEMTIME stLastSeen; public SYSTEMTIME stLastUsed;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 248)] public string szName;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BLUETOOTH_DEVICE_SEARCH_PARAMS {
+        public uint dwSize; public int fReturnAuthenticated; public int fReturnRemembered; public int fReturnUnknown;
+        public int fReturnConnected; public int fIssueInquiry; public byte cTimeoutMultiplier; public IntPtr hRadio;
+    }
+
+    [DllImport("bthprops.cpl", SetLastError = true)]
+    public static extern int BluetoothSetServiceState(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO di, ref Guid svc, uint flags);
+    [DllImport("bthprops.cpl", SetLastError = true)]
+    public static extern int BluetoothGetDeviceInfo(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO di);
+    [DllImport("bthprops.cpl", SetLastError = true)]
+    static extern IntPtr BluetoothFindFirstDevice(ref BLUETOOTH_DEVICE_SEARCH_PARAMS p, ref BLUETOOTH_DEVICE_INFO di);
+    [DllImport("bthprops.cpl", SetLastError = true)]
+    static extern bool BluetoothFindNextDevice(IntPtr h, ref BLUETOOTH_DEVICE_INFO di);
+    [DllImport("bthprops.cpl", SetLastError = true)]
+    static extern bool BluetoothFindDeviceClose(IntPtr h);
+
+    public static List<BLUETOOTH_DEVICE_INFO> GetPairedDevices() {
+        var list = new List<BLUETOOTH_DEVICE_INFO>();
+        var p = new BLUETOOTH_DEVICE_SEARCH_PARAMS();
+        p.dwSize = (uint)Marshal.SizeOf(p);
+        p.fReturnAuthenticated = 1; p.fReturnRemembered = 1; p.fReturnConnected = 1;
+        var di = new BLUETOOTH_DEVICE_INFO(); di.dwSize = (uint)Marshal.SizeOf(di);
+        IntPtr h = BluetoothFindFirstDevice(ref p, ref di);
+        if (h == IntPtr.Zero) return list;
+        do {
+            list.Add(di);
+            di = new BLUETOOTH_DEVICE_INFO(); di.dwSize = (uint)Marshal.SizeOf(di);
+        } while (BluetoothFindNextDevice(h, ref di));
+        BluetoothFindDeviceClose(h);
+        return list;
+    }
+}
+
+// Minimal CoreAudio interop: default endpoint id, default-device switch, and "is any app playing?".
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumeratorCom {}
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator {
+    int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+}
+[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice {
+    int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+    int OpenPropertyStore(int access, out IntPtr store);
+    int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+}
+// Undocumented but long-stable interface the Windows Sound panel uses to change the default device.
+[ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")] class PolicyConfigClient {}
+[ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IPolicyConfig {
+    int GetMixFormat(string id, IntPtr f); int GetDeviceFormat(string id, int d, IntPtr f); int ResetDeviceFormat(string id);
+    int SetDeviceFormat(string id, IntPtr f, IntPtr g); int GetProcessingPeriod(string id, int d, IntPtr a, IntPtr b);
+    int SetProcessingPeriod(string id, IntPtr p); int GetShareMode(string id, IntPtr m); int SetShareMode(string id, IntPtr m);
+    int GetPropertyValue(string id, IntPtr k, IntPtr v); int SetPropertyValue(string id, IntPtr k, IntPtr v);
+    int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
+    int SetEndpointVisibility(string id, int v);
+}
+public static class DefaultAudio {
+    public static string GetDefaultId() {
+        var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+        IMMDevice dev; if (en.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return null;
+        string id; dev.GetId(out id);
+        Marshal.ReleaseComObject(dev); Marshal.ReleaseComObject(en);
+        return id;
+    }
+    public static int SetDefault(string id) {
+        var pc = (IPolicyConfig)new PolicyConfigClient();
+        int r = 0;
+        for (int role = 0; role <= 2; role++) { int h = pc.SetDefaultEndpoint(id, role); if (h != 0) r = h; }
+        Marshal.ReleaseComObject(pc);
+        return r;
+    }
+}
+[ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionManager2 {
+    int GetAudioSessionControl(ref Guid g, uint f, out IntPtr c);
+    int GetSimpleAudioVolume(ref Guid g, uint f, out IntPtr v);
+    int GetSessionEnumerator(out IAudioSessionEnumerator e);
+    int RegisterSessionNotification(IntPtr n);
+    int UnregisterSessionNotification(IntPtr n);
+    int RegisterDuckNotification(string s, IntPtr n);
+    int UnregisterDuckNotification(IntPtr n);
+}
+[ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionEnumerator {
+    int GetCount(out int count);
+    int GetSession(int index, out IAudioSessionControl session);
+}
+[ComImport, Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionControl {
+    int GetState(out int state);
+    int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string s);
+    int SetDisplayName(string s, ref Guid g);
+    int GetIconPath(out IntPtr s); int SetIconPath(string s, ref Guid g);
+    int GetGroupingParam(out Guid g); int SetGroupingParam(ref Guid g, ref Guid c);
+    int RegisterAudioSessionNotification(IntPtr n); int UnregisterAudioSessionNotification(IntPtr n);
+}
+public static class AudioSessions {
+    static readonly Guid IID_Mgr = new Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
+    // Number of application audio sessions in the Active (playing) state on the default output,
+    // or -1 on error. Session state is independent of mute/volume, so a muted PC still counts.
+    public static int ActiveCount() {
+        try {
+            var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+            IMMDevice dev; if (en.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return -1;
+            object o; Guid iid = IID_Mgr;
+            if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) return -1;
+            var mgr = (IAudioSessionManager2)o;
+            IAudioSessionEnumerator se; if (mgr.GetSessionEnumerator(out se) != 0) return -1;
+            int n; se.GetCount(out n); int active = 0;
+            for (int i = 0; i < n; i++) {
+                IAudioSessionControl s; if (se.GetSession(i, out s) != 0) continue;
+                int st; s.GetState(out st);
+                string name = null; try { s.GetDisplayName(out name); } catch {}
+                bool systemSounds = name != null && name.StartsWith("@%SystemRoot%"); // Windows UI sounds session
+                if (st == 1 && !systemSounds) active++;
+                Marshal.ReleaseComObject(s);
+            }
+            Marshal.ReleaseComObject(se); Marshal.ReleaseComObject(o); Marshal.ReleaseComObject(dev); Marshal.ReleaseComObject(en);
+            return active;
+        } catch { return -1; }
+    }
+}
+__GBE_CSHARP_HERESTRING_END__
+
+$A2DP = [Guid]'0000110b-0000-1000-8000-00805f9b34fb'
+$HFP  = [Guid]'0000111e-0000-1000-8000-00805f9b34fb'
+
+$script:LogFile = if ($LogPath) { $LogPath } else { Join-Path $PSScriptRoot 'Logs\BudsAutoSwitch.log' }
+
+function Write-HelperLog {
+    param([string]$Message)
+
+    try {
+        $dir = Split-Path -Path $script:LogFile -Parent
+        if (-not (Test-Path -Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        if ((Test-Path -Path $script:LogFile) -and (Get-Item -Path $script:LogFile).Length -gt 1MB) {
+            Move-Item -Path $script:LogFile -Destination ($script:LogFile -replace '\.log$', '.old.log') -Force
+        }
+        Add-Content -Path $script:LogFile -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $Message" -Encoding UTF8
+    }
+    catch {
+        Write-Verbose "Log write skipped (logging must never take the helper down): $($_.Exception.Message)"
+    }
+
+    if ($Once) { Write-Host $Message }
+}
+
+function ConvertTo-BtAddress {
+    param([string]$Text)
+    return [uint64]::Parse(($Text -replace '[^0-9A-Fa-f]', ''), [System.Globalization.NumberStyles]::HexNumber)
+}
+
+function Format-BtAddress {
+    param([uint64]$Address)
+    return (('{0:X12}' -f $Address) -replace '(..)(?!$)', '$1:')
+}
+
+$explicitAddresses = @($BudsAddress | Where-Object { $_ } | ForEach-Object { ConvertTo-BtAddress $_ })
+
+# Paired Bluetooth devices this helper manages. Evaluated on demand so newly paired Buds just work.
+function Get-BudsCandidates {
+    $all = [BtSvc]::GetPairedDevices()
+    if ($explicitAddresses.Count -gt 0) {
+        return @($all | Where-Object { $explicitAddresses -contains $_.Address })
+    }
+    return @($all | Where-Object { $_.szName -like $DeviceName })
+}
+
+function Test-AnyConnected {
+    param([object[]]$Candidates)
+    foreach ($c in $Candidates) { if ($c.fConnected -ne 0) { return $true } }
+    return $false
+}
+
+# Ask Windows to bring up the audio profiles; toggling A2DP makes it (re)establish the link.
+function Connect-Buds {
+    param([object[]]$Candidates)
+
+    $requested = $false
+    foreach ($c in $Candidates) {
+        if ($c.fConnected -ne 0) { return $true }
+        $di = $c
+        $svc = $A2DP
+        [void][BtSvc]::BluetoothSetServiceState([IntPtr]::Zero, [ref]$di, [ref]$svc, 0)
+        $rc = [BtSvc]::BluetoothSetServiceState([IntPtr]::Zero, [ref]$di, [ref]$svc, 1)
+        $svc = $HFP
+        [void][BtSvc]::BluetoothSetServiceState([IntPtr]::Zero, [ref]$di, [ref]$svc, 1)
+        Write-HelperLog "connect requested: $($c.szName) [$(Format-BtAddress $c.Address)] (rc=$rc)"
+        if ($rc -eq 0) { $requested = $true }
+    }
+    return $requested
+}
+
+# Endpoint id of the Buds' stereo (A2DP) output, if Windows currently has it active.
+function Get-BudsEndpointId {
+    param([string[]]$Names)
+
+    $root = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render'
+    foreach ($key in Get-ChildItem -Path $root -ErrorAction SilentlyContinue) {
+        $state = (Get-ItemProperty -Path $key.PSPath -ErrorAction SilentlyContinue).DeviceState
+        if ($state -ne 1) { continue }                                   # 1 = DEVICE_STATE_ACTIVE
+        $props = Get-ItemProperty -Path (Join-Path $key.PSPath 'Properties') -ErrorAction SilentlyContinue
+        $desc  = $props.'{a45c254e-df1c-4efd-8020-67d146a850e0},2'      # "Headphones" (A2DP) vs "Headset" (HFP)
+        $iface = $props.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6'      # Bluetooth device name
+        if ($desc -ne 'Headphones' -or -not $iface) { continue }
+        foreach ($name in $Names) {
+            if ($iface -like ('*' + [WildcardPattern]::Escape($name) + '*')) {
+                return "{0.0.0.00000000}.$($key.PSChildName)"
+            }
+        }
+    }
+    return $null
+}
+
+# Make the Buds the default output (all roles) if their endpoint is up and not already default.
+function Set-BudsDefault {
+    param([string[]]$Names)
+
+    if ($NoDefaultSwitch) { return $true }
+    $id = Get-BudsEndpointId -Names $Names
+    if (-not $id) { return $false }
+    if ([DefaultAudio]::GetDefaultId() -eq $id) { return $true }
+    $rc = [DefaultAudio]::SetDefault($id)
+    Write-HelperLog "default output -> Buds (rc=$rc)"
+    return ($rc -eq 0)
+}
+
+if ($Once) {
+    $candidates = Get-BudsCandidates
+    Write-HelperLog "paired candidates ($(if ($explicitAddresses.Count) { 'explicit addresses' } else { "pattern $DeviceName" })): $($candidates.Count)"
+    foreach ($c in $candidates) {
+        Write-HelperLog ("  {0} [{1}] connected={2}" -f $c.szName, (Format-BtAddress $c.Address), ($c.fConnected -ne 0))
+    }
+    $names = @($candidates | ForEach-Object { $_.szName } | Sort-Object -Unique)
+    Write-HelperLog "buds stereo endpoint: $(Get-BudsEndpointId -Names $names)"
+    Write-HelperLog "default output endpoint: $([DefaultAudio]::GetDefaultId())"
+    Write-HelperLog "active app audio sessions: $([AudioSessions]::ActiveCount())"
+    exit 0
+}
+
+Write-HelperLog "started (match=$(if ($explicitAddresses.Count) { ($explicitAddresses | ForEach-Object { Format-BtAddress $_ }) -join ',' } else { $DeviceName }), silence=${SilenceSeconds}s, cooldown=${CooldownSeconds}s, defaultSwitch=$(-not $NoDefaultSwitch))"
+
+$ErrorActionPreference = 'Continue'
+$silentSince   = Get-Date
+$lastAttempt   = [DateTime]::MinValue
+$lastNoBudsLog = [DateTime]::MinValue
+$wasPlaying    = $false
+
+while ($true) {
+    Start-Sleep -Milliseconds $PollMilliseconds
+    try {
+        $active = [AudioSessions]::ActiveCount()
+        if ($active -lt 0) { continue }
+
+        if ($active -eq 0) {
+            if ($wasPlaying) { $silentSince = Get-Date }
+            $wasPlaying = $false
+            continue
+        }
+
+        $started = (-not $wasPlaying) -and (((Get-Date) - $silentSince).TotalSeconds -ge $SilenceSeconds)
+        $wasPlaying = $true
+        if (-not $started) { continue }
+
+        $candidates = Get-BudsCandidates
+        if ($candidates.Count -eq 0) {
+            if (((Get-Date) - $lastNoBudsLog).TotalMinutes -ge 10) {
+                Write-HelperLog "audio started but no paired Galaxy Buds match '$DeviceName'"
+                $lastNoBudsLog = Get-Date
+            }
+            continue
+        }
+        $names = @($candidates | ForEach-Object { $_.szName } | Sort-Object -Unique)
+
+        if (Test-AnyConnected -Candidates $candidates) {
+            # Already on this PC: just make sure the sound is routed to them.
+            [void](Set-BudsDefault -Names $names)
+            continue
+        }
+
+        if (((Get-Date) - $lastAttempt).TotalSeconds -lt $CooldownSeconds) { continue }
+        $lastAttempt = Get-Date
+        Write-HelperLog "audio started ($active session(s)) and Buds not connected -> switching to this PC"
+
+        if (Connect-Buds -Candidates $candidates) {
+            # Give Windows a few seconds to bring the endpoint up, then route audio to it.
+            for ($i = 0; $i -lt 20; $i++) {
+                Start-Sleep -Milliseconds 500
+                if (Set-BudsDefault -Names $names) { break }
+            }
+        }
+    }
+    catch {
+        Write-HelperLog "loop error: $($_.Exception.Message)"
+        Start-Sleep -Seconds 5
+    }
+}
+'@
+
+    # The helper carries its own C# here-string; its terminator is tokenized so it can live inside this one.
+    $scriptContent = $scriptContent.Replace('__GBE_CSHARP_HERESTRING_END__', "'@")
+
+    if ($TestMode) {
+        Write-Host "    [TEST] Would write Buds auto switch helper to: $OutputPath" -ForegroundColor Gray
+    }
+    else {
+        $scriptContent | Set-Content -Path $OutputPath -Encoding UTF8
+    }
+}
+
+function New-BudsAutoSwitchLauncher {
+    # wscript launcher: Task Scheduler + Windows Terminal would otherwise show a console window for the
+    # helper, and closing that window kills it.
+    param(
+        [string]$OutputPath,
+        [string]$ScriptPath,
+        [string]$PwshPath,
+        [string[]]$HelperArguments,
+        [bool]$TestMode = $false
+    )
+
+    $command = ('""{0}"" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{1}""' -f $PwshPath, $ScriptPath)
+    foreach ($argument in $HelperArguments) {
+        $command += if ($argument -match '[\s*]') { ' ""' + $argument + '""' } else { ' ' + $argument }
+    }
+
+    $launcher = @(
+        "' Galaxy Book Enabler: windowless launcher for BudsAutoSwitch.ps1 (generated by Install-GalaxyBookEnabler.ps1)",
+        'Set sh = CreateObject("WScript.Shell")',
+        ('sh.Run "{0}", 0, True' -f $command)
+    )
+
+    if ($TestMode) {
+        Write-Host "    [TEST] Would write Buds auto switch launcher to: $OutputPath" -ForegroundColor Gray
+    }
+    else {
+        Set-Content -Path $OutputPath -Value $launcher -Encoding ASCII
+    }
+}
+
+function Get-PairedGalaxyBuds {
+    # Paired classic Bluetooth devices whose name matches, read from the Bluetooth port driver's device list.
+    param([string]$DeviceName = '*Buds*')
+
+    $devices = @()
+    $root = 'HKLM:\SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters\Devices'
+    foreach ($key in Get-ChildItem -Path $root -ErrorAction SilentlyContinue) {
+        $raw = (Get-ItemProperty -Path $key.PSPath -ErrorAction SilentlyContinue).Name
+        if (-not $raw) { continue }
+        $name = [System.Text.Encoding]::UTF8.GetString([byte[]]$raw).TrimEnd([char]0)
+        if ($name -like $DeviceName) {
+            $devices += [pscustomobject]@{ Name = $name; Address = $key.PSChildName.ToUpperInvariant() }
+        }
+    }
+
+    return @($devices | Sort-Object -Property Name -Unique)
+}
+
+function Get-BudsAutoSwitchHelperProcess {
+    # Process.CommandLine is a script property backed by CIM; keep its chatter quiet and survive
+    # PowerShell builds where CIM is broken (Issue #124) by treating failures as "not running".
+    $VerbosePreference = 'SilentlyContinue'
+    try {
+        return @(Get-Process -Name 'pwsh', 'powershell' -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'BudsAutoSwitch\.ps1' })
+    }
+    catch {
+        Write-GbeLog "Buds helper process query failed: $($_.Exception.Message)" -Level DEBUG
+        return @()
+    }
+}
+
+function Stop-BudsAutoSwitchHelper {
+    foreach ($process in Get-BudsAutoSwitchHelperProcess) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-BudsAutoSwitchStatus {
+    $task = $null
+    try {
+        $task = Get-ScheduledTask -TaskName $budsAutoSwitchTaskName -ErrorAction SilentlyContinue
+    }
+    catch {
+        Write-Verbose "Scheduled task query failed: $($_.Exception.Message)"
+    }
+
+    $running = Get-BudsAutoSwitchHelperProcess
+
+    return [pscustomobject]@{
+        TaskInstalled = [bool]$task
+        TaskState     = if ($task) { [string]$task.State } else { 'Not installed' }
+        HelperRunning = ($running.Count -gt 0)
+        ScriptPresent = (Test-Path -Path $budsAutoSwitchScriptPath)
+        LogPath       = Join-Path $installPath 'Logs\BudsAutoSwitch.log'
+    }
+}
+
+function Install-BudsAutoSwitch {
+    param(
+        [bool]$TestMode = $false,
+        [string]$DeviceName = '*Buds*'
+    )
+
+    $userId = "$env:USERDOMAIN\$env:USERNAME"
+    $pwshPath = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
+    if (-not $pwshPath) {
+        $pwshPath = Join-Path $env:ProgramFiles "PowerShell\7\pwsh.exe"
+    }
+
+    $helperArguments = @()
+    if ($DeviceName -and $DeviceName -ne '*Buds*') {
+        $helperArguments += '-DeviceName'
+        $helperArguments += $DeviceName
+    }
+
+    $useWscript = [bool](Get-Command wscript.exe -ErrorAction SilentlyContinue)
+    $taskCommand = if ($useWscript) { 'wscript.exe' } else { $pwshPath }
+    $taskArguments = if ($useWscript) {
+        "//B //Nologo `"$budsAutoSwitchLauncherPath`""
+    }
+    else {
+        "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$budsAutoSwitchScriptPath`" $($helperArguments -join ' ')"
+    }
+
+    Write-Host "Installing Galaxy Buds auto switch helper..." -ForegroundColor Yellow
+    if ($TestMode) {
+        Write-Host "  [TEST] Would create task: $budsAutoSwitchTaskName" -ForegroundColor Gray
+        Write-Host "  [TEST] Would execute: $taskCommand $taskArguments" -ForegroundColor Gray
+        Write-Host "  [TEST] Would run as: $userId (at logon, normal user rights, no window)" -ForegroundColor Gray
+        New-BudsAutoSwitchScript -OutputPath $budsAutoSwitchScriptPath -TestMode $true
+        New-BudsAutoSwitchLauncher -OutputPath $budsAutoSwitchLauncherPath -ScriptPath $budsAutoSwitchScriptPath -PwshPath $pwshPath -HelperArguments $helperArguments -TestMode $true
+        return $true
+    }
+
+    try {
+        if (-not (Test-Path -Path $installPath)) {
+            New-Item -ItemType Directory -Path $installPath -Force | Out-Null
+        }
+
+        Stop-BudsAutoSwitchHelper
+        New-BudsAutoSwitchScript -OutputPath $budsAutoSwitchScriptPath
+        New-BudsAutoSwitchLauncher -OutputPath $budsAutoSwitchLauncherPath -ScriptPath $budsAutoSwitchScriptPath -PwshPath $pwshPath -HelperArguments $helperArguments
+
+        $escape = { param($text) [System.Security.SecurityElement]::Escape([string]$text) }
+        $taskXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Galaxy Book Enabler: connects Galaxy Buds to this PC when it starts playing audio (PC-side auto switch).</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>$(& $escape $userId)</UserId>
+      <Delay>PT10S</Delay>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$(& $escape $userId)</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <DisallowStartOnRemoteAppSession>false</DisallowStartOnRemoteAppSession>
+    <UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>$(& $escape $taskCommand)</Command>
+      <Arguments>$(& $escape $taskArguments)</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"@
+
+        try {
+            Register-ScheduledTask -TaskName $budsAutoSwitchTaskName -Xml $taskXml -Force -ErrorAction Stop | Out-Null
+        }
+        catch {
+            # Fallback for PowerShell builds where the CIM-based ScheduledTasks module is broken (Issue #124).
+            Write-GbeLog "Register-ScheduledTask failed for Buds helper, falling back to schtasks: $($_.Exception.Message)" -Level WARNING
+            $xmlFile = Join-Path $env:TEMP "$budsAutoSwitchTaskName.xml"
+            Set-Content -Path $xmlFile -Value $taskXml -Encoding Unicode
+            & schtasks.exe /Create /TN $budsAutoSwitchTaskName /XML $xmlFile /F 2>&1 | Out-Null
+            $schtasksExitCode = $LASTEXITCODE
+            Remove-Item -Path $xmlFile -Force -ErrorAction SilentlyContinue
+            if ($schtasksExitCode -ne 0) {
+                throw "schtasks exit code $schtasksExitCode"
+            }
+        }
+
+        try {
+            Start-ScheduledTask -TaskName $budsAutoSwitchTaskName -ErrorAction Stop
+        }
+        catch {
+            & schtasks.exe /Run /TN $budsAutoSwitchTaskName 2>&1 | Out-Null
+        }
+
+        $script:BudsAutoSwitchInstalled = $true
+        Write-Host "✓ Buds auto switch helper installed" -ForegroundColor Green
+        Write-Host "  Task: $budsAutoSwitchTaskName (at logon, user $userId)" -ForegroundColor Gray
+        Write-Host "  Log:  $(Join-Path $installPath 'Logs\BudsAutoSwitch.log')" -ForegroundColor Gray
+        Write-GbeLog "Buds auto switch helper installed (task $budsAutoSwitchTaskName, user $userId)" -Level SUCCESS
+        return $true
+    }
+    catch {
+        Write-Host "⚠ Could not install the Buds auto switch helper: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-GbeLog "Buds auto switch helper install failed: $($_.Exception.Message)" -Level ERROR
+        return $false
+    }
+}
+
+function Remove-BudsAutoSwitch {
+    param([bool]$TestMode = $false)
+
+    $status = Get-BudsAutoSwitchStatus
+    if (-not $status.TaskInstalled -and -not $status.HelperRunning -and -not $status.ScriptPresent) {
+        return
+    }
+
+    if ($TestMode) {
+        Write-Host "  [TEST] Would remove Buds auto switch helper (task $budsAutoSwitchTaskName)" -ForegroundColor Gray
+        return
+    }
+
+    if ($status.TaskInstalled) {
+        try {
+            Unregister-ScheduledTask -TaskName $budsAutoSwitchTaskName -Confirm:$false -ErrorAction Stop
+        }
+        catch {
+            & schtasks.exe /Delete /TN $budsAutoSwitchTaskName /F 2>&1 | Out-Null
+        }
+    }
+
+    Stop-BudsAutoSwitchHelper
+    foreach ($file in @($budsAutoSwitchScriptPath, $budsAutoSwitchLauncherPath)) {
+        if (Test-Path -Path $file) {
+            Remove-Item -Path $file -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $script:BudsAutoSwitchInstalled = $false
+    Write-Host "  ✓ Buds auto switch helper removed" -ForegroundColor Green
+    Write-GbeLog "Buds auto switch helper removed"
+}
+
+function Show-BudsAutoSwitchMenu {
+    param([bool]$TestMode = $false)
+
+    while ($true) {
+        $status = Get-BudsAutoSwitchStatus
+        $pairedBuds = Get-PairedGalaxyBuds
+
+        $renderHeaderBlock = {
+            Write-Host "========================================" -ForegroundColor Cyan
+            Write-Host "  Galaxy Buds Auto Switch helper" -ForegroundColor Cyan
+            Write-Host "========================================" -ForegroundColor Cyan
+            Write-Host ""
+            Write-Host "Connects your paired Galaxy Buds to this PC whenever audio starts playing here," -ForegroundColor Gray
+            Write-Host "then routes the sound to them. Covers the PC direction that Samsung's own auto" -ForegroundColor Gray
+            Write-Host "switch skips on non-Samsung hardware (the phone direction stays with the phone)." -ForegroundColor Gray
+            Write-Host ""
+            $stateColor = if ($status.TaskInstalled -and $status.HelperRunning) { 'Green' } elseif ($status.TaskInstalled) { 'Yellow' } else { 'DarkGray' }
+            $stateText = if ($status.TaskInstalled) { "installed, task $($status.TaskState), helper $(if ($status.HelperRunning) { 'running' } else { 'not running' })" } else { 'not installed' }
+            Write-Host "  Status: $stateText" -ForegroundColor $stateColor
+            if ($pairedBuds.Count -gt 0) {
+                Write-Host "  Paired Galaxy Buds:" -ForegroundColor Cyan
+                foreach ($buds in $pairedBuds) {
+                    Write-Host "    • $($buds.Name) ($($buds.Address))" -ForegroundColor Gray
+                }
+            }
+            else {
+                Write-Host "  Paired Galaxy Buds: none found (pair them in Windows Bluetooth settings first)" -ForegroundColor Yellow
+            }
+            Write-Host ""
+        }.GetNewClosure()
+
+        $menuItems = @(
+            [pscustomobject]@{ Label = "Install / update helper"; Description = "Write the helper, register the logon task, and start it now."; Action = 'Install'; Color = 'Green' },
+            [pscustomobject]@{ Label = "Remove helper"; Description = "Stop the helper and delete the logon task."; Action = 'Remove'; Color = 'Yellow' },
+            [pscustomobject]@{ Label = "Show recent log"; Description = "Print the last lines of the helper log."; Action = 'Log'; Color = 'White' },
+            [pscustomobject]@{ Label = "Back"; Description = "Return to the main menu."; Action = 'Back'; Color = 'DarkGray' }
+        )
+
+        $selection = Show-ArrowMenu -Items $menuItems -DefaultIndex 0 -AllowEscape -RenderHeader $renderHeaderBlock
+        $action = if ($selection) { $selection.Action } else { 'Back' }
+
+        switch ($action) {
+            'Install' {
+                Install-BudsAutoSwitch -TestMode $TestMode | Out-Null
+                Invoke-InteractivePause
+            }
+            'Remove' {
+                if ($status.TaskInstalled -or $status.HelperRunning -or $status.ScriptPresent) {
+                    Remove-BudsAutoSwitch -TestMode $TestMode
+                }
+                else {
+                    Write-Host "  Helper is not installed." -ForegroundColor Gray
+                }
+                Invoke-InteractivePause
+            }
+            'Log' {
+                if (Test-Path -Path $status.LogPath) {
+                    Write-Host ""
+                    Write-Host "  $($status.LogPath)" -ForegroundColor Cyan
+                    Get-Content -Path $status.LogPath -Tail 15 | ForEach-Object { Write-Host "  $_" -ForegroundColor Gray }
+                }
+                else {
+                    Write-Host "  No helper log yet ($($status.LogPath))." -ForegroundColor Gray
+                }
+                Invoke-InteractivePause
+            }
+            default {
+                return
+            }
+        }
+    }
+}
+
 # Check if running as administrator
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $requiresAdmin = -not $script:IsConfigurationOnly
@@ -7907,6 +8660,10 @@ $scheduledTaskNames = @($taskName, $multiControlTaskName)
 $installPath = Join-Path $env:USERPROFILE ".galaxy-book-enabler"
 $batchScriptPath = Join-Path $installPath "GalaxyBookSpoof.bat"
 $multiControlScriptPath = Join-Path $installPath "Init-SamsungMultiControlOnLogin.ps1"
+$budsAutoSwitchTaskName = "GalaxyBookEnabler-BudsAutoSwitch"
+$budsAutoSwitchScriptPath = Join-Path $installPath "BudsAutoSwitch.ps1"
+$budsAutoSwitchLauncherPath = Join-Path $installPath "BudsAutoSwitch.vbs"
+$script:BudsAutoSwitchInstalled = $false
 $configPath = Join-Path $installPath "gbe-config.json"
 
 if ($script:IsAutonomous -and $AutonomousAction -ne "Install") {
@@ -7914,13 +8671,22 @@ if ($script:IsAutonomous -and $AutonomousAction -ne "Install") {
         "UpdateSettings" { $UpdateSettings = $true }
         "UpgradeSSE" { $UpgradeSSE = $true }
         "UninstallAll" { $Uninstall = $true }
+        "InstallBudsAutoSwitch" {
+            $budsAutoSwitchResult = Install-BudsAutoSwitch -TestMode $TestMode
+            exit $(if ($budsAutoSwitchResult) { 0 } else { 1 })
+        }
+        "UninstallBudsAutoSwitch" {
+            Remove-BudsAutoSwitch -TestMode $TestMode
+            Write-Host "Buds auto switch helper removal complete." -ForegroundColor Green
+            exit 0
+        }
         "Cancel" {
             Write-Host "Autonomous action set to Cancel. Exiting." -ForegroundColor Yellow
             exit
         }
         default {
             Write-Host "Autonomous action '$AutonomousAction' is not supported in non-interactive mode." -ForegroundColor Red
-            Write-Host "Use -AutonomousAction Install, UpdateSettings, UpgradeSSE, UninstallAll, or run interactively." -ForegroundColor Yellow
+            Write-Host "Use -AutonomousAction Install, UpdateSettings, UpgradeSSE, UninstallAll, InstallBudsAutoSwitch, UninstallBudsAutoSwitch, or run interactively." -ForegroundColor Yellow
             exit 1
         }
     }
@@ -8031,6 +8797,8 @@ if ($Uninstall) {
         }
     }
     
+    Remove-BudsAutoSwitch -TestMode $TestMode
+
     # Remove installation folder
     if (Test-Path $installPath) {
         if ($TestMode) {
@@ -8285,6 +9053,7 @@ if ($alreadyInstalled) {
             [pscustomobject]@{ Label = "Reinstall current version"; Description = "Remove and rebuild the current Galaxy Book Enabler installation."; Action = 'Reinstall'; Color = 'White' },
             [pscustomobject]@{ Label = "Manage Packages (Install/Uninstall)"; Description = "Add or remove Samsung apps without a full reinstall."; Action = 'ManagePackages'; Color = 'Magenta' },
             [pscustomobject]@{ Label = "Update/Reinstall Samsung Settings (SSSE)"; Description = "Run the SSSE flow and choose a Samsung Settings driver version."; Action = 'UpdateSsse'; Color = 'Cyan' },
+            [pscustomobject]@{ Label = "Galaxy Buds Auto Switch helper"; Description = "Install, update, or remove the PC-side Buds auto switch."; Action = 'BudsAutoSwitch'; Color = 'Cyan' },
             [pscustomobject]@{ Label = "Reset/Repair Samsung Apps (Experimental)"; Description = "Run diagnostics, repair registrations, or reset Samsung app state."; Action = 'RepairApps'; Color = 'Yellow' },
             [pscustomobject]@{ Label = "Uninstall (apps, services & scheduled task)"; Description = "Remove Samsung apps, services, startup tasks, and install folders."; Action = 'UninstallAll'; Color = 'White' },
             [pscustomobject]@{ Label = "Uninstall (apps only)"; Description = "Keep services and tasks, but remove Samsung apps."; Action = 'UninstallApps'; Color = 'White' },
@@ -8298,6 +9067,7 @@ if ($alreadyInstalled) {
             [pscustomobject]@{ Label = "Reinstall"; Description = "Remove and rebuild the current Galaxy Book Enabler installation."; Action = 'Reinstall'; Color = 'White' },
             [pscustomobject]@{ Label = "Manage Packages (Install/Uninstall)"; Description = "Add or remove Samsung apps without a full reinstall."; Action = 'ManagePackages'; Color = 'Magenta' },
             [pscustomobject]@{ Label = "Update/Reinstall Samsung Settings (SSSE)"; Description = "Run the SSSE flow and choose a Samsung Settings driver version."; Action = 'UpdateSsse'; Color = 'Cyan' },
+            [pscustomobject]@{ Label = "Galaxy Buds Auto Switch helper"; Description = "Install, update, or remove the PC-side Buds auto switch."; Action = 'BudsAutoSwitch'; Color = 'Cyan' },
             [pscustomobject]@{ Label = "Reset/Repair Samsung Apps (Experimental)"; Description = "Run diagnostics, repair registrations, or reset Samsung app state."; Action = 'RepairApps'; Color = 'Yellow' },
             [pscustomobject]@{ Label = "Uninstall (apps, services & scheduled task)"; Description = "Remove Samsung apps, services, startup tasks, and install folders."; Action = 'UninstallAll'; Color = 'White' },
             [pscustomobject]@{ Label = "Uninstall (apps only)"; Description = "Keep services and tasks, but remove Samsung apps."; Action = 'UninstallApps'; Color = 'White' },
@@ -8305,6 +9075,10 @@ if ($alreadyInstalled) {
             [pscustomobject]@{ Label = "Cancel"; Description = "Exit without making changes."; Action = 'Cancel'; Color = 'DarkGray' }
         )
     }
+
+    $budsAutoSwitchStatus = Get-BudsAutoSwitchStatus
+    $budsAutoSwitchDisplay = if (-not $budsAutoSwitchStatus.TaskInstalled) { "Not installed" } elseif ($budsAutoSwitchStatus.HelperRunning) { "Running" } else { "Installed (stopped)" }
+    $budsAutoSwitchColor = if (-not $budsAutoSwitchStatus.TaskInstalled) { 'DarkGray' } elseif ($budsAutoSwitchStatus.HelperRunning) { 'Green' } else { 'Yellow' }
 
     $renderInstalledMenuHeader = {
         Write-Host $statusBoxTop -ForegroundColor Cyan
@@ -8314,6 +9088,7 @@ if ($alreadyInstalled) {
         & $writeStatusBoxValueLine "Health:" $installationHealthLabel $installationHealthColor
         & $writeStatusBoxValueLine "Installed GBE:" $gbeVersionDisplay $gbeVersionColor
         & $writeStatusBoxValueLine "Installed SSSE:" $ssseVersionDisplay $ssseVersionColor
+        & $writeStatusBoxValueLine "Buds AutoSwitch:" $budsAutoSwitchDisplay $budsAutoSwitchColor
         & $writeStatusBoxValueLine "Update:" $updateStatus.Text $updateStatus.Color
         if ($TestMode) {
             & $writeStatusBoxTextLine "  TEST MODE - no changes will be applied" 'Yellow'
@@ -8395,6 +9170,11 @@ if ($alreadyInstalled) {
                 continue
             }
             
+            if ($selectedAction -eq 'BudsAutoSwitch') {
+                Show-BudsAutoSwitchMenu -TestMode $TestMode
+                continue
+            }
+
             if ($selectedAction -eq 'RepairApps') {
                 $repairMenuItems = @(
                     [pscustomobject]@{ Label = 'Diagnostics'; Description = 'Check installed packages and device data.'; Action = 'Diagnostics'; Color = 'White' },
@@ -8563,6 +9343,8 @@ if ($alreadyInstalled) {
             Write-Host "    Stopping Samsung processes..." -ForegroundColor Gray
             Stop-SamsungProcesses | Out-Null
             
+            Remove-BudsAutoSwitch -TestMode $TestMode
+
             # Remove user folder
             if (Test-Path $installPath) {
                 Remove-Item -Path $installPath -Recurse -Force -ErrorAction SilentlyContinue
@@ -8632,6 +9414,8 @@ if ($alreadyInstalled) {
             Write-Host "  Stopping Samsung processes..." -ForegroundColor Gray
             Stop-SamsungProcesses | Out-Null
             
+            Remove-BudsAutoSwitch -TestMode $TestMode
+
             # Remove user folder
             if (Test-Path $installPath) {
                 Write-Host "  Removing user folder..." -ForegroundColor Gray
@@ -8713,6 +9497,8 @@ if ($alreadyInstalled) {
             Write-Host "  Stopping Samsung processes..." -ForegroundColor Gray
             Stop-SamsungProcesses | Out-Null
             
+            Remove-BudsAutoSwitch -TestMode $TestMode
+
             # Remove user folder
             if (Test-Path $installPath) {
                 Write-Host "  Removing user folder..." -ForegroundColor Gray
@@ -9023,6 +9809,48 @@ else {
     Write-Host "  Samsung services restart at startup +5m (with +1m grace inside script)" -ForegroundColor Gray
 }
 
+# ==================== STEP 4b: GALAXY BUDS AUTO SWITCH (OPTIONAL) ====================
+Write-LogSection "STEP 4b: GALAXY BUDS AUTO SWITCH"
+Write-Host "`n========================================" -ForegroundColor Cyan
+Write-Host "  STEP 4b: Galaxy Buds Auto Switch helper" -ForegroundColor Cyan
+Write-Host "========================================`n" -ForegroundColor Cyan
+
+$pairedBuds = Get-PairedGalaxyBuds
+$installBudsAutoSwitch = $false
+if ($script:IsAutonomous) {
+    $installBudsAutoSwitch = $AutonomousInstallBudsAutoSwitch
+    Write-Host "Autonomous mode: Buds auto switch helper $(if ($installBudsAutoSwitch) { 'enabled' } else { 'skipped' })." -ForegroundColor Cyan
+}
+else {
+    $renderHeaderBlock = {
+        Write-Host "On many non-Samsung PCs Samsung's auto switch only moves the Buds to the phone;" -ForegroundColor Gray
+        Write-Host "they never come back when this PC starts playing audio (Issue #125)." -ForegroundColor Gray
+        Write-Host "This helper runs at logon (no window, normal user rights) and connects your paired" -ForegroundColor Gray
+        Write-Host "Galaxy Buds to this PC whenever audio starts here, then routes the sound to them." -ForegroundColor Gray
+        Write-Host ""
+        if ($pairedBuds.Count -gt 0) {
+            Write-Host "  Paired Galaxy Buds found:" -ForegroundColor Cyan
+            foreach ($buds in $pairedBuds) {
+                Write-Host "    • $($buds.Name) ($($buds.Address))" -ForegroundColor Gray
+            }
+        }
+        else {
+            Write-Host "  No paired Galaxy Buds found yet. You can add the helper later from the main menu." -ForegroundColor Yellow
+        }
+        Write-Host ""
+    }.GetNewClosure()
+
+    $budsDefaultChoice = if ($pairedBuds.Count -gt 0) { "Yes" } else { "No" }
+    $installBudsAutoSwitch = Show-Prompt -Question "Install the Galaxy Buds auto switch helper?" -Description "Recommended if your Buds do not switch back to this PC on their own." -DefaultChoice $budsDefaultChoice -RenderHeader $renderHeaderBlock
+}
+
+if ($installBudsAutoSwitch) {
+    Install-BudsAutoSwitch -TestMode $TestMode | Out-Null
+}
+else {
+    Write-Host "Skipped Buds auto switch helper." -ForegroundColor Gray
+    Write-GbeLog "Buds auto switch helper skipped"
+}
 # ==================== STEP 5: SYSTEM SUPPORT ENGINE (OPTIONAL/ADVANCED) ====================
 Write-LogSection "STEP 5: SYSTEM SUPPORT ENGINE"
 Write-Host "`n========================================" -ForegroundColor Cyan
@@ -9543,6 +10371,9 @@ else {
     if ($aiSelectChosen) {
         Write-Host "  4. Set up AI Select hotkey (see C:\GalaxyBook\AISelect.ps1)" -ForegroundColor White
     }
+    if ($script:BudsAutoSwitchInstalled) {
+        Write-Host "  • Galaxy Buds auto switch helper is running in the background (log: $installPath\Logs\BudsAutoSwitch.log)" -ForegroundColor White
+    }
 
     Write-Host "`n────────────────────────────────────────" -ForegroundColor DarkGray
     Write-Host "  USAGE GUIDE" -ForegroundColor Cyan
@@ -9559,6 +10390,7 @@ else {
     Write-Host "    .\Install-GalaxyBookEnabler.ps1 -UpdateSettings  # Clean reinstall Samsung Settings" -ForegroundColor White
     Write-Host "    .\Install-GalaxyBookEnabler.ps1 -Uninstall       # Full uninstall" -ForegroundColor White
     Write-Host "    .\Install-GalaxyBookEnabler.ps1 -TestMode        # Dry run (no changes)" -ForegroundColor White
+    Write-Host "    .\Install-GalaxyBookEnabler.ps1 -FullyAutonomous -AutonomousAction InstallBudsAutoSwitch   # Add/refresh Buds auto switch helper" -ForegroundColor White
     
     Write-Host "`n  Quick Share Requirements:" -ForegroundColor Yellow
     Write-Host "  • Intel Wi-Fi AX card (not AC) + Intel Bluetooth required" -ForegroundColor Gray

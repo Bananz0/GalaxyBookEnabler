@@ -121,6 +121,9 @@ jobs:
           $multiControlTask = Get-ScheduledTask -TaskName 'GalaxyBookEnabler-MultiControlInit' -ErrorAction SilentlyContinue
           if ($multiControlTask) { $errors += 'Scheduled task GalaxyBookEnabler-MultiControlInit should NOT exist after TestMode run' }
 
+          $budsTask = Get-ScheduledTask -TaskName 'GalaxyBookEnabler-BudsAutoSwitch' -ErrorAction SilentlyContinue
+          if ($budsTask) { $errors += 'Scheduled task GalaxyBookEnabler-BudsAutoSwitch should NOT exist after TestMode run' }
+
           $multiControlScript = Join-Path $env:USERPROFILE '.galaxy-book-enabler\Init-SamsungMultiControlOnLogin.ps1'
           if (Test-Path $multiControlScript) { $errors += 'Init-SamsungMultiControlOnLogin.ps1 should NOT exist after TestMode run' }
 

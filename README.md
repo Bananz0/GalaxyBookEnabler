@@ -26,6 +26,7 @@ Galaxy Book Enabler spoofs your Windows PC as a Samsung Galaxy Book, unlocking a
 - **21 Galaxy Book Models** - Choose from authentic hardware profiles (Galaxy Book3/4/5, Pro, Ultra, 360)
 - **Samsung MultiPoint Support** - Connect Galaxy Buds to multiple devices seamlessly via Samsung Settings app. 
   - **Requirements**: Install the **SSSE patch** and the **Core** package selection (includes Samsung Settings, Settings Runtime, and the Galaxy Buds app). 
+- **Galaxy Buds Auto Switch helper (PC side)** - Optional logon task that connects your paired Galaxy Buds to the PC the moment it starts playing audio, for machines where Samsung's own auto switch never brings the Buds back from the phone (Issue #125). Offered during setup, from the main menu, or with `-AutonomousAction InstallBudsAutoSwitch`. See [Galaxy Buds Don't Switch Back To The PC](#galaxy-buds-dont-switch-back-to-the-pc).
 - **Auto-Elevation** - Automatically requests admin rights using native sudo 
 - **Diagnostic Logging** - Automatic log generation for troubleshooting (saved to %TEMP%, works even with one-line install)
 - **Smart Package Selection** - Choose from Core, Recommended, Full Experience, or custom package combinations
@@ -130,7 +131,8 @@ Notes:
 - `-AutonomousPackageProfile` supports: `Core`, `Recommended`, `RecommendedPlus`, `Full`, `Everything`, `Custom`, `Skip`.
 - For `Custom`, pass `-AutonomousPackageNames` with package names/IDs.
 - `-AutonomousModel` accepts either an exact model code (for example `960XGL`) or a family/profile selection (for example `Book4Pro` or `Galaxy Book4 Pro`).
-- `-AutonomousAction` supports: `Install` (default), `UpdateSettings`, `UpgradeSSE`, `UninstallAll`, `Cancel`.
+- `-AutonomousAction` supports: `Install` (default), `UpdateSettings`, `UpgradeSSE`, `UninstallAll`, `InstallBudsAutoSwitch`, `UninstallBudsAutoSwitch`, `Cancel`.
+- `-AutonomousInstallBudsAutoSwitch:$true` also installs the Galaxy Buds auto switch helper during `Install` (default `$false`).
 - Logs default to `C:\GalaxyBook\Logs` in autonomous mode unless `-LogPath` or `-LogDirectory` is supplied.
 
 ## Reset & Repair Tools
@@ -595,6 +597,17 @@ Enter model number (1-22): 5
 - **Service verification**: Run `Get-Service 'GBeSupportService'` in PowerShell
 - **Only for Windows 11**: Feature requires Windows 11 Build 22000 or higher
 
+### Galaxy Buds Don't Switch Back To The PC
+
+Samsung's auto switch is driven by a trigger inside the System Support Engine that never fires on some non-Samsung PCs: the Buds switch to the phone fine but ignore the PC when it starts playing. Galaxy Book Enabler ships a small PC-side helper that fills that gap.
+
+- **Install it**: pick *Galaxy Buds Auto Switch helper* in the installer menu, answer *Yes* in STEP 4b of a fresh install, or run `.\Install-GalaxyBookEnabler.ps1 -FullyAutonomous -AutonomousAction InstallBudsAutoSwitch`. Without the full installer, run `tools\Install-BudsAutoSwitch.ps1` (no admin rights needed).
+- **How it works**: a hidden logon task (`GalaxyBookEnabler-BudsAutoSwitch`, runs as you with normal rights) watches for app audio on the default output. When audio starts and the Buds are not connected to the PC, it connects them (A2DP + HFP) and makes them the default output device. The phone direction stays with the phone, so keep *Auto switch Buds* / *Seamless earbud connection* enabled in Galaxy Wearable.
+- **Requirements**: Buds paired in Windows Bluetooth settings (any paired device named `*Buds*` is picked up automatically) and PowerShell 7.
+- **See what it sees**: `pwsh -File "$env:USERPROFILE\.galaxy-book-enabler\BudsAutoSwitch.ps1" -Once`
+- **Log**: `%USERPROFILE%\.galaxy-book-enabler\Logs\BudsAutoSwitch.log`
+- **Remove**: installer menu, *Galaxy Buds Auto Switch helper*, *Remove helper*, or `-AutonomousAction UninstallBudsAutoSwitch`. A full uninstall removes it as well.
+
 ### Quick Share Not Working
 
 - **Check Wi-Fi adapter type**: Quick Share requires **Intel Wi-Fi AX** (not AC)
@@ -718,6 +731,7 @@ irm https://raw.githubusercontent.com/Bananz0/GalaxyBookEnabler/main/Install-Gal
 # Remove scheduled tasks
 Unregister-ScheduledTask -TaskName "GalaxyBookEnabler" -Confirm:$false
 Unregister-ScheduledTask -TaskName "GalaxyBookEnabler-MultiControlInit" -Confirm:$false
+Unregister-ScheduledTask -TaskName "GalaxyBookEnabler-BudsAutoSwitch" -Confirm:$false
 
 # Remove installation folder
 Remove-Item "$env:USERPROFILE\.galaxy-book-enabler" -Recurse -Force

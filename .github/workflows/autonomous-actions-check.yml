@@ -79,6 +79,20 @@ jobs:
             '-DebugOutput'
           )
 
+          Invoke-GbeCommand -Name 'InstallBudsAutoSwitch' -Args @(
+            '-TestMode',
+            '-FullyAutonomous',
+            '-AutonomousAction', 'InstallBudsAutoSwitch',
+            '-DebugOutput'
+          )
+
+          Invoke-GbeCommand -Name 'UninstallBudsAutoSwitch' -Args @(
+            '-TestMode',
+            '-FullyAutonomous',
+            '-AutonomousAction', 'UninstallBudsAutoSwitch',
+            '-DebugOutput'
+          )
+
           Invoke-GbeCommand -Name 'CustomPackageArrayRegression' -Args @(
             '-TestMode',
             '-FullyAutonomous',

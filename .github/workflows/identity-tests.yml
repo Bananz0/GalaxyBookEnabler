@@ -5,11 +5,13 @@ on:
     paths:
       - 'Install-GalaxyBookEnabler.ps1'
       - 'tests/**'
+      - 'tools/**'
       - '.github/workflows/identity-tests.yml'
   pull_request:
     paths:
       - 'Install-GalaxyBookEnabler.ps1'
       - 'tests/**'
+      - 'tools/**'
       - '.github/workflows/identity-tests.yml'
 
 jobs:
@@ -23,7 +25,15 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          [void]([System.Management.Automation.Language.Parser]::ParseFile("$env:GITHUB_WORKSPACE\Install-GalaxyBookEnabler.ps1", [ref]$null, [ref]$null))
+          $files = @("$env:GITHUB_WORKSPACE\Install-GalaxyBookEnabler.ps1") + @(Get-ChildItem -Path "$env:GITHUB_WORKSPACE\tools" -Filter *.ps1 | ForEach-Object { $_.FullName })
+          foreach ($file in $files) {
+            $parseErrors = $null
+            [void]([System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$parseErrors))
+            if ($parseErrors -and $parseErrors.Count -gt 0) {
+              $parseErrors | ForEach-Object { Write-Host "$file($($_.Extent.StartLineNumber)): $($_.Message)" }
+              throw "Syntax errors in $file"
+            }
+          }
 
       - name: Install test modules
         shell: pwsh
@@ -46,7 +56,7 @@ jobs:
             'PSUseSingularNouns',
             'PSUseBOMForUnicodeEncodedFile'
           )
-          $issues = Invoke-ScriptAnalyzer -Path .\Install-GalaxyBookEnabler.ps1 -Severity Warning,Error -ExcludeRule $excludedRules
+          $issues = @(Invoke-ScriptAnalyzer -Path .\Install-GalaxyBookEnabler.ps1 -Severity Warning,Error -ExcludeRule $excludedRules) + @(Invoke-ScriptAnalyzer -Path .\tools -Recurse -Severity Warning,Error -ExcludeRule $excludedRules)
           if ($issues) {
             $issues | Select-Object RuleName, Severity, Line, Message | Format-Table -AutoSize
             throw "PSScriptAnalyzer found $($issues.Count) issues."
@@ -57,4 +67,4 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Import-Module Pester -RequiredVersion 3.4.0 -Force -ErrorAction Stop
-          Invoke-Pester -Script .\tests\Install-Configuration.Tests.ps1 -EnableExit
+          Invoke-Pester -Script .\tests\Install-Configuration.Tests.ps1, .\tests\BudsAutoSwitch.Tests.ps1 -EnableExit
