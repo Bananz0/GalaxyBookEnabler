@@ -10,6 +10,16 @@
 [![CodeFactor](https://www.codefactor.io/repository/github/chiragsd13/galaxybookenabler/badge)](https://www.codefactor.io/repository/github/chiragsd13/galaxybookenabler)
 ![View Count](https://komarev.com/ghpvc/?username=Chiragsd13&repo=GalaxyBookEnabler&color=brightgreen)
 ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/Chiragsd13/GalaxyBookEnabler/total)
+[![Version](https://img.shields.io/badge/version-3.2.0-blue.svg)](https://github.com/Bananz0/GalaxyBookEnabler)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![PowerShell](https://img.shields.io/badge/PowerShell-7.0%2B-blue.svg)](https://github.com/PowerShell/PowerShell)
+[![Windows 11](https://img.shields.io/badge/Windows-11-0078D4.svg?logo=windows11)](https://www.microsoft.com/windows/windows-11)
+[![SSSE Support](https://img.shields.io/badge/SSSE-Integrated-purple.svg)](https://github.com/Bananz0/GalaxyBookEnabler)
+[![CodeFactor](https://www.codefactor.io/repository/github/bananz0/galaxybookenabler/badge)](https://www.codefactor.io/repository/github/bananz0/galaxybookenabler)
+![View Count](https://komarev.com/ghpvc/?username=Bananz0&repo=GalaxyBookEnabler&color=brightgreen)
+![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/bananz0/GalaxyBookEnabler/total)
+
+> 🎉 A big thank you to [@Hydro3ia](https://github.com/Hydro3ia), [@systemsrethinking](https://github.com/systemsrethinking), [@intini](https://github.com/intini), and [@Ritel-T](https://github.com/Ritel-T) for sponsoring us! ❤️
 
 ## Overview
 
@@ -27,6 +37,17 @@ Galaxy Book Enabler spoofs your Windows PC as a Samsung Galaxy Book, unlocking a
 - **Samsung MultiPoint Support** - Connect Galaxy Buds to multiple devices seamlessly via Samsung Settings app
 - **Auto-Elevation** - Automatically requests admin rights (supports gsudo and Windows 11 native sudo)
 - **Diagnostic Logging** - Automatic log generation for troubleshooting (saved to `%TEMP%`, works even with one-line install)
+> **Samsung now officially supports some features on non-Samsung PCs.** Multi Control, Second Screen, Storage Share, copy/paste, Continue on other devices and Auto switch Buds work on any Windows 11 x64 PC through Galaxy Connect, and Samsung Phone v1.1.19.0+ supports non-Samsung PCs too. You don't need this tool for those. It's still needed for Quick Share, Camera Share, Samsung Notes, Samsung Settings and the rest. See [Wi-Fi & Bluetooth Compatibility](#wi-fi--bluetooth-compatibility).
+
+> **See what's new:** [Changelog](CHANGELOG.md) | [Explainer](Explainer.md) | [Releases](https://github.com/Bananz0/GalaxyBookEnabler/releases)
+
+## Features
+
+- **21 Galaxy Book Models** - Choose from authentic hardware profiles (Galaxy Book3/4/5, Pro, Ultra, 360)
+- **Samsung MultiPoint Support** - Connect Galaxy Buds to multiple devices seamlessly via Samsung Settings app. 
+  - **Requirements**: Install the **SSSE patch** and the **Core** package selection (includes Samsung Settings, Settings Runtime, and the Galaxy Buds app). 
+- **Auto-Elevation** - Automatically requests admin rights using native sudo 
+- **Diagnostic Logging** - Automatic log generation for troubleshooting (saved to %TEMP%, works even with one-line install)
 - **Smart Package Selection** - Choose from Core, Recommended, Full Experience, or custom package combinations
 - **Package Manager** - Install or uninstall entire profiles from existing installations with status tracking
 - **System Support Engine (Advanced)** - Optional experimental feature for enhanced Samsung integration (Windows 11 only)
@@ -54,19 +75,37 @@ winget install Microsoft.PowerShell
 **Note:** If this is your first time using `winget`, you may need to run `winget list` first to accept the source agreements. The command may appear to stall without this step.
 
 Or download from: [https://aka.ms/powershell](https://aka.ms/powershell)
+**Multipoint Audio (Seamless Buds Switching):** For seamless buds switching between devices, you must install **SSSE** and the **Core** package profile, which includes **Samsung Settings**, **Settings Runtime**, and the **Galaxy Buds** app. 
+
+Or download from: <https://aka.ms/powershell>
 
 After installing, use `pwsh` (PowerShell 7) instead of `powershell` (Windows PowerShell 5.1).
 
 ## Quick Start
+
+Best practice: download `Install-GalaxyBookEnabler.ps1` first and run it locally from PowerShell 7. The `irm` path is supported, but local use is the preferred path.
 
 ### One-Line Install (from GitHub)
 
 ```powershell
 # Run in PowerShell 7 (pwsh)
 irm https://raw.githubusercontent.com/Chiragsd13/GalaxyBookEnabler/main/bootstrap.ps1 | iex
+irm https://raw.githubusercontent.com/Bananz0/GalaxyBookEnabler/main/Install-GalaxyBookEnabler.ps1 | iex
 ```
 
 *The installer will automatically request administrator privileges if needed.*
+
+### Save Locally First
+
+```powershell
+irm https://raw.githubusercontent.com/Bananz0/GalaxyBookEnabler/main/Install-GalaxyBookEnabler.ps1 -OutFile .\Install-GalaxyBookEnabler.ps1
+```
+
+Then run:
+
+```powershell
+.\Install-GalaxyBookEnabler.ps1
+```
 
 ### Uninstall Options
 
@@ -124,16 +163,7 @@ Test mode simulates the entire installation without making any actual changes. P
 Run the installer non-interactively with all options specified up front:
 
 ```powershell
-.\Install-GalaxyBookEnabler.ps1 `
-   -FullyAutonomous `
-   -AutonomousModel 960XGL `
-   -AutonomousPackageProfile Recommended `
-   -AutonomousInstallSsse:$true `
-   -AutonomousSsseStrategy Dual `
-   -AutonomousConfirmPackages:$true `
-   -AutonomousCreateAiSelectShortcut:$false `
-   -DebugOutput `
-   -LogDirectory "C:\GalaxyBook\Logs"
+.\Install-GalaxyBookEnabler.ps1 -FullyAutonomous -AutonomousModel Book4Pro -AutonomousPackageProfile Recommended -AutonomousInstallSsse:$true -AutonomousSsseStrategy Dual -AutonomousConfirmPackages:$true -AutonomousCreateAiSelectShortcut:$false -DebugOutput -LogDirectory "C:\GalaxyBook\Logs"
 ```
 
 Notes:
@@ -143,6 +173,11 @@ Notes:
 * `-AutonomousModel` must match a model code from the model list (e.g. `960XGL`, `960XGK`, `960XKA`)
 * `-AutonomousAction` supports: `Install` (default), `UpdateSettings`, `UpgradeSSE`, `UninstallAll`, `Cancel`
 * Logs default to `C:\GalaxyBook\Logs` in autonomous mode unless `-LogPath` or `-LogDirectory` is supplied
+- `-AutonomousPackageProfile` supports: `Core`, `Recommended`, `RecommendedPlus`, `Full`, `Everything`, `Custom`, `Skip`.
+- For `Custom`, pass `-AutonomousPackageNames` with package names/IDs.
+- `-AutonomousModel` accepts either an exact model code (for example `960XGL`) or a family/profile selection (for example `Book4Pro` or `Galaxy Book4 Pro`).
+- `-AutonomousAction` supports: `Install` (default), `UpdateSettings`, `UpgradeSSE`, `UninstallAll`, `Cancel`.
+- Logs default to `C:\GalaxyBook\Logs` in autonomous mode unless `-LogPath` or `-LogDirectory` is supplied.
 
 ## Reset & Repair Tools
 
@@ -170,6 +205,14 @@ Essential packages for basic Samsung ecosystem functionality:
 * Samsung Intelligence Service
 * Samsung Bluetooth Sync
 * Galaxy Book Experience
+- Samsung Account
+- Samsung Settings + Runtime
+- Samsung Cloud
+- Knox Matrix for Windows
+- Galaxy Connect
+- Samsung Intelligence Service
+- Samsung Bluetooth Sync
+- Galaxy Book Experience
 
 ### Recommended
 
@@ -200,6 +243,9 @@ Recommended + apps requiring extra configuration:
 * Samsung Phone (needs additional setup)
 * Samsung Find (needs additional setup)
 * Quick Search (needs additional setup)
+- Samsung Phone (officially supported on non-Samsung PCs from v1.1.19.0)
+- Samsung Find (needs additional setup)
+- Quick Search (needs additional setup)
 
 ### Everything
 
@@ -249,6 +295,41 @@ Pick individual packages by category with detailed descriptions and warnings.
 | Quick Search                 | ⚠️ Extra Steps   | No                                         | Configuration required                                                 |
 | Samsung Recovery             | ❌ Not Working    | No                                         | Requires genuine hardware                                              |
 | Samsung Update               | ❌ Not Working    | No                                         | Requires genuine hardware                                              |
+| Package | Status | Intel Wi-Fi AX + BT Required | Notes |
+|---------|--------|------------------------------|-------|
+| Samsung Account | ✅ Working | No | Required |
+| Samsung Settings | ✅ Working | No | Required |
+| Samsung Settings Runtime | ✅ Working | No | Required |
+| Samsung Cloud Assistant | ✅ Working | No | Required |
+| Galaxy Connect | ✅ Official | No | Required. Officially supported on non-Samsung PCs |
+| Samsung Intelligence Service | ✅ Working | No | Required (AI features) |
+| Samsung Bluetooth Sync | ✅ Working | No | Required |
+| Galaxy Book Experience | ✅ Working | No | Core (app catalog) |
+| Quick Share | ✅ Working | **Yes** | Requires Intel Wi-Fi AX + Intel Bluetooth |
+| Camera Share | ✅ Working |**Yes**| Requires Intel Wi-Fi AX + Intel Bluetooth |
+| Samsung Notes | ✅ Working | No | - |
+| Multi Control | ✅ Official | No | Officially supported via Galaxy Connect, see Samsung's Bluetooth requirements |
+| Samsung Gallery | ✅ Working | No | - |
+| Samsung Studio | ✅ Working | No | - |
+| Samsung Studio for Gallery | ✅ Working | No | - |
+| Samsung Screen Recorder | ⚠️ Working | No | Shows "optimized for Galaxy Books" |
+| Samsung Flow | ✅ Working | No | - |
+| SmartThings | ✅ Working | No | - |
+| Galaxy Buds | ✅ Working | No | - |
+| Samsung Parental Controls | ✅ Working | No | - |
+| AI Select | ✅ Working | No | - |
+| Nearby Devices | ✅ Working | No | - |
+| Storage Share | ✅ Official | No | Officially supported via Galaxy Connect |
+| Second Screen | ✅ Official | No | Officially supported via Galaxy Connect |
+| Live Wallpaper | ✅ Working | No | - |
+| Galaxy Book Smart Switch | ✅ Working | No | - |
+| Samsung Pass | ✅ Working | No | - |
+| Samsung Device Care | ⚠️ Extra Steps | No | May not function properly |
+| Samsung Phone | ✅ Official | No | Officially supported on non-Samsung PCs from v1.1.19.0 |
+| Samsung Find | ⚠️ Extra Steps | No | Configuration required |
+| Quick Search | ⚠️ Extra Steps | No | Configuration required |
+| Samsung Recovery | ❌ Not Working | No | Requires genuine hardware |
+| Samsung Update | ❌ Not Working | No | Requires genuine hardware |
 
 ## System Requirements
 
@@ -277,6 +358,50 @@ Pick individual packages by category with detailed descriptions and warnings.
 ## Wi-Fi & Bluetooth Compatibility
 
 Galaxy Book Enabler now performs a **hardware compatibility check before installation**. The installer detects your **CPU**, **Wi-Fi**, and **Bluetooth** platforms and shows a feature support summary before you choose a profile.
+Wireless requirements now depend on whether Samsung officially supports a feature on non-Samsung PCs.
+
+### Officially Supported Features (Galaxy Connect)
+
+As of October 2026, Samsung officially supports these features on any Windows 11 x64 PC (Intel or AMD) through [Galaxy Connect](https://apps.microsoft.com/detail/9ngw9k44gq5f), no spoof needed:
+
+- Multi Control
+- Second Screen
+- Storage Share
+- Copy/paste between devices
+- Continue on other devices (requires Samsung Internet on both devices)
+- Auto switch Buds
+
+[Samsung Phone](https://apps.microsoft.com/detail/9mwjxxlchbgk) v1.1.19.0+ also supports non-Samsung PCs.
+
+Samsung's requirements for these:
+
+- Bluetooth 5.0 or later with Extended BLE support
+  - Built-in Intel, Realtek or MediaTek adapters
+  - Intel or MediaTek USB or expansion-card adapters
+- Any Wi-Fi chipset
+- All devices signed in to the same Samsung account
+- Bluetooth and Wi-Fi on, and all devices on the same Wi-Fi AP
+
+If one of these features isn't working, update Galaxy Connect and the feature's app from the Microsoft Store first. See [#100](https://github.com/Bananz0/GalaxyBookEnabler/issues/100).
+
+### Enabler-Only Features (Quick Share, Camera Share)
+
+Features Samsung hasn't opened up still require the spoof, and still need **Intel Wi-Fi** and **Intel Bluetooth**. Compatibility varies by Wi-Fi generation:
+
+### Wi-Fi Compatibility by Generation
+
+| Generation | Adapters | Quick Share | Camera Share |
+|------------|----------|-------------|--------------|
+| **Wi-Fi 7 (BE)** | BE200, BE201, BE202 | ✅ Full | ✅ Full |
+| **Wi-Fi 6E (AX)** | AX210, AX211, AX411 | ✅ Full | ✅ Full |
+| **Wi-Fi 6 (AX)** | AX201, AX200 | ✅ Full | ✅ Full |
+| **Wi-Fi 5 (AC)** | 9260, 9560, 8265, 8260 | ✅ Works | ✅ Works |
+| **Wireless-AC (Legacy)** | 7265, 7260, 3168, 3165 | ❓ Not Tested | ❓ Not Tested |
+| **Non-Intel** | Realtek, MediaTek, Qualcomm | ❌ | ❌ |
+
+### Intel Wi-Fi Product Families
+
+#### Wi-Fi 7 (BE) - Full Compatibility ✅
 
 ### Detected Hardware Platforms
 
@@ -298,6 +423,15 @@ The installer checks vendor IDs for:
 #### Bluetooth detection
 
 The installer checks vendor IDs for:
+| Product Family | Quick Share |
+|----------------|-------------|
+| Intel Wireless-AC 9000 Series (9260, 9560) | ✅ Works |
+| Intel Wireless-AC 8000 Series (8265, 8260) | ✅ Works |
+
+**AC Limitations:**
+- May show "A software or driver update is required" error in Quick Share
+
+#### Legacy Wireless-AC - Not Tested ❓
 
 * **Intel** (`8087`)
 * **MediaTek** (`0E8D`)
@@ -315,6 +449,7 @@ The installer checks vendor IDs for:
 ### AMD Ryzen Systems
 
 AMD systems are supported, but the best experience depends heavily on the Wi-Fi and Bluetooth chipset in the machine.
+### Non-Intel Wi-Fi (Quick Share / Camera Share Not Working) ❌
 
 * If your AMD system has **Intel Wi-Fi + Intel Bluetooth**, wireless Samsung features have the best chance of working properly
 * If your AMD system uses **MediaTek**, **Realtek**, or **Qualcomm** Wi-Fi, expect **Samsung Notes**, **Galaxy Buds**, **Samsung Settings**, **Knox**, and similar apps to work, but **Quick Share**, **Camera Share**, and **Storage Share** are not expected to work correctly
@@ -323,6 +458,11 @@ AMD systems are supported, but the best experience depends heavily on the Wi-Fi 
 ### Wi-Fi Compatibility by Generation
 
 The table below focuses on the wireless Samsung features that depend on Wi-Fi Direct and related stack behavior.
+These adapters can still use the officially supported Galaxy Connect features above if the Bluetooth adapter is on Samsung's list.
+
+### Intel Bluetooth (Required for Quick Share / Camera Share) ✅
+
+Quick Share and Camera Share also require an **Intel Bluetooth radio** (not just Wi-Fi). Third-party Bluetooth adapters (USB dongles, etc.) will cause these to fail with unhelpful errors.
 
 | Generation               | Adapters                    | Quick Share  | Multi Control    | Second Screen | Camera Share | Storage Share |
 | ------------------------ | --------------------------- | ------------ | ---------------- | ------------- | ------------ | ------------- |
@@ -334,6 +474,7 @@ The table below focuses on the wireless Samsung features that depend on Wi-Fi Di
 | **Non-Intel**            | Realtek, MediaTek, Qualcomm | ❌            | ❌ / Limited      | ❌ / Limited   | ❌            | ❌             |
 
 ### Intel Wi-Fi Product Families
+If you don't have Intel Wi-Fi **and** Intel Bluetooth, consider **Google Nearby Share** as an alternative for Quick Share:
 
 #### Wi-Fi 7 (BE) - Full Compatibility ✅
 
@@ -402,6 +543,101 @@ If you don't have Intel Wi-Fi **and** Intel Bluetooth, consider **Google Nearby 
 * Similar file-sharing functionality
 * Cross-platform support (Windows, Android, ChromeOS)
 * Download: [Google Nearby Share](https://www.android.com/better-together/nearby-share-app/)
+### config.plist Generation
+
+If you want OpenCore-ready SMBIOS values, use the installer directly.
+
+Generate configuration data only:
+
+```powershell
+.\Install-GalaxyBookEnabler.ps1 -ConfigurationOnly -FullyAutonomous -AutonomousModel Book4Ultra -AutonomousCountryCode US
+```
+
+Write the generated values straight into an existing `config.plist`:
+
+```powershell
+.\Install-GalaxyBookEnabler.ps1 -ConfigurationOnly -FullyAutonomous -AutonomousModel Book4Pro -AutonomousCountryCode US -ConfigurationPath "D:\\EFI\\OC\\config.plist"
+```
+
+Include the full BIOS version when you need a closer Samsung-style match:
+
+```powershell
+.\Install-GalaxyBookEnabler.ps1 -ConfigurationOnly -FullyAutonomous -AutonomousModel Book4Pro -AutonomousCountryCode US -IncludeFullBiosVersion -ConfigurationPath "D:\\EFI\\OC\\config.plist"
+```
+
+This uses the installer's inline resolver to generate internally consistent `SystemSKU`, `BIOSVersion`, `SerialNumber`, `ROM`, and `SystemUUID` values.
+
+When `-ConfigurationPath` is used, the script creates a timestamped `.bak` copy alongside the original file before writing updates. Use `-SkipConfigurationBackup` to suppress that backup or `-ConfigurationBackupSuffix` to customize the backup suffix.
+
+Region selection defaults to your Windows locale. Ireland (`IE`) maps to the UK (`UK`) by default. If you need a closer match, set `-AutonomousCountryCode`, `-AutonomousRegion`, or `-AutonomousRegionPreference`. Optional `-AutonomousRegionSource GeoIp` uses a public GeoIP lookup, currently trying `ipwho.is` first and falling back to `ipapi.co`, to resolve country based on IP.
+
+## 🔧 How It Works
+
+1. **Registry Spoof**: Modifies system registry to identify as a Samsung Galaxy Book profile
+2. **Startup Tasks**: Creates scheduled tasks that run on every boot
+3. **Multi Control Recovery**: Runs `Init-SamsungMultiControlOnLogin.ps1` at startup +5 minutes, then waits 1 minute before restarting Samsung services
+4. **Package Installation**: Installs selected Samsung apps from Microsoft Store
+5. **Configuration**: Sets up shortcuts and configuration files
+
+**Available Models**
+
+| Model   | Family                              | Gen  |
+|---------|-------------------------------------|------|
+| 960XHA  | Galaxy Book5 Pro                    | 2025 |
+| 940XHA  | Galaxy Book5 Pro                    | 2025 |
+| 960QHA  | Galaxy Book5 Pro 360                | 2025 |
+| 750QHA  | Galaxy Book5 360                    | 2025 |
+| 960XGL  | Galaxy Book4 Ultra                  | 2024 |
+| 960XGK  | Galaxy Book4 Pro                    | 2024 |
+| 940XGK  | Galaxy Book4 Pro                    | 2024 |
+| 960QGK  | Galaxy Book4 Pro 360                | 2024 |
+| 750XGK  | Galaxy Book4                        | 2024 |
+| 750XGL  | Galaxy Book4                        | 2024 |
+| 750QGK  | Galaxy Book4 360                    | 2024 |
+| 960XFH  | Galaxy Book3 Ultra                  | 2023 |
+| 960XFG  | Galaxy Book3 Pro                    | 2023 |
+| 960QFG  | Galaxy Book3 Pro 360                | 2023 |
+| 750XFG  | Galaxy Book3                        | 2023 |
+| 750XFH  | Galaxy Book3                        | 2023 |
+| 730QFG  | Galaxy Book3 360                    | 2023 |
+| 950XGK  | Galaxy Book2 Pro Special Edition    | 2022 |
+| 930XDB  | Galaxy Book Series                  | 2021 |
+| 935QDC  | Galaxy Book Series                  | 2021 |
+| 930SBE  | Notebook 9 Series                   | 2020 |
+
+**How Model Selection Works:**
+
+1. During installation, you'll see a categorized menu of all 21 models
+2. Models are grouped by generation (Book5 > Book4 > Book3 > Book2)
+3. Each model has authentic BIOS/DMI values extracted from real hardware
+4. Select your preferred model to spoof
+5. All 11 registry values are automatically configured
+
+**Example Selection:**
+
+```preview
+  Select Galaxy Book Model to Spoof
+
+Available Models:
+
+  Galaxy Book5:
+     1. 960XHA - Galaxy Book5 Pro
+     2. 940XHA - Galaxy Book5 Pro
+     3. 960QHA - Galaxy Book5 Pro 360
+     4. 750QHA - Galaxy Book5 360
+
+  Galaxy Book4:
+     5. 960XGL - Galaxy Book4 Ultra
+     6. 960XGK - Galaxy Book4 Pro
+     7. 940XGK - Galaxy Book4 Pro
+     [... more models ...]
+
+Enter model number (1-22): 5
+
+✓ Selected: 960XGL - Galaxy Book4 Ultra
+  Product: 960XGL
+  BIOS: P08ALX.400.250306.05
+```
 
 [1]: https://raw.githubusercontent.com/Chiragsd13/GalaxyBookEnabler/main/README.md "raw.githubusercontent.com"
 
@@ -410,6 +646,88 @@ If you don't have Intel Wi-Fi **and** Intel Bluetooth, consider **Google Nearby 
 ### Verify Spoof Is Active
 
 Run this in any PowerShell window to confirm the spoof was applied:
+- **Check Wi-Fi adapter type**: Quick Share requires **Intel Wi-Fi AX** (not AC)
+- **Check Bluetooth adapter**: Quick Share requires **Intel Bluetooth** radio
+- **AC card error**: If you see "A software or driver update is required", your Intel AC card is not supported
+- **AC9560 confirmed working**: Intel AC9560 has been tested and works with Quick Share
+- **Third-party Bluetooth**: USB Bluetooth dongles or non-Intel Bluetooth will cause failures
+- **Verify installation**: Check if app is properly installed
+- **Sign in**: Ensure you're signed into Samsung Account
+- **Alternative**: Use Google Nearby Share for non-Intel hardware
+
+### Apps Not Appearing
+
+- **Reboot required**: Some apps need a system restart
+- **Registry spoof**: Verify scheduled tasks are running
+- **Manual install**: Try installing apps individually from Microsoft Store
+
+### Multi Control Stops Working After Reboot
+
+- **Built-in recovery task**: Check Task Scheduler for `GalaxyBookEnabler-MultiControlInit`
+- **Expected timing**: Task starts at boot +5 minutes, script then waits 1 minute before restarting Samsung services
+- **Run manually**: `pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.galaxy-book-enabler\Init-SamsungMultiControlOnLogin.ps1"`
+- **Community context**: Added from user reports in [Discussion #76](https://github.com/Bananz0/GalaxyBookEnabler/discussions/76)
+- **Manual Task Scheduler fallback**:
+   - Trigger: At startup (Delay task for 5 minutes)
+   - Action: Program `pwsh.exe`
+   - Arguments: `-NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.galaxy-book-enabler\Init-SamsungMultiControlOnLogin.ps1" -GracePeriodSeconds 60`
+   - Security: Run with highest privileges as `SYSTEM`
+
+### Scheduled Task Not Running
+
+- **Check Task Scheduler**: Look for both `GalaxyBookEnabler` and `GalaxyBookEnabler-MultiControlInit`
+- **Permissions**: Tasks must run as SYSTEM with highest privileges
+- **Reinstall**: Run installer again to recreate task
+
+### Registry Spoof Not Persistent
+
+- **Verify startup task**: Check if task is enabled in Task Scheduler
+- **Run manually**: Execute `%USERPROFILE%\.galaxy-book-enabler\GalaxyBookSpoof.bat`
+- **Check logs**: Review Task Scheduler history
+
+### Installation Fails
+
+- **Admin rights**: Must run PowerShell as Administrator
+- **Winget issues**: Update winget: `winget upgrade --all`
+- **Network**: Verify internet connection for package downloads
+- **Antivirus**: Temporarily disable if blocking installation
+
+## FAQ
+
+**Q: Is this safe to use?**
+A: Yes, it only modifies volatile registry keys that reset on reboot. Scheduled tasks ensure the spoof and Multi Control service restart run automatically.
+
+**Q: Will this void my warranty?**
+A: This doesn't modify hardware or firmware. It only changes registry values.
+
+**Q: Can I use this on a real Samsung Galaxy Book?**
+A: There's no need - these features already work on genuine Galaxy Books.
+
+**Q: Do I still need this now that Samsung supports non-Samsung PCs?**
+A: Not for Multi Control, Second Screen, Storage Share, copy/paste, Continue on other devices, Auto switch Buds or Samsung Phone. Those are officially supported through Galaxy Connect. You still need it for Quick Share, Camera Share, Samsung Notes, Samsung Settings and the other apps.
+
+**Q: Why does Quick Share need Intel Wi-Fi?**
+A: Samsung designed Quick Share to work specifically with Intel's Wi-Fi Direct implementation. You need both **Intel Wi-Fi AX** (not AC) and **Intel Bluetooth** radios. Third-party Bluetooth adapters or Intel AC cards won't work.
+
+**Q: Can I uninstall specific packages later?**
+A: Yes, uninstall Samsung apps through Windows Settings → Apps like any other app.
+
+**Q: Do I need to keep the installer after installation?**
+A: No, but keep it if you want to update or uninstall later.
+
+**Q: Will this work on ARM Windows devices?**
+A: Not tested. The script is designed for x64 Windows systems.
+
+**Q: Can I customize the spoofed device model?**
+A: Advanced users can edit the batch file in the installation directory.
+
+## Updating
+
+### Check for Updates
+
+The installer detects if you have an older version installed and offers to update.
+
+### Manual Update
 
 ```powershell
 Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' |
@@ -470,6 +788,21 @@ Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for our
 - Original script by [@obrobrio2000](https://github.com/obrobrio2000)
 - Enhanced and maintained by [@Bananz0](https://github.com/Bananz0)
 - v3.2.0 patch by Chirag Sood ([@Chiragsd13](https://github.com/Chiragsd13))
+- Inspired by [eGPUae](https://github.com/bananz0/eGPUae) architecture
+
+## Supporters
+
+A huge thanks to the following people for supporting this project ❤️ :
+
+- **@Hydro3ia**
+- **@systemsrethinking**
+- **@intini**
+- **@Ritel-T**
+
+### Bluetooth Device Removal
+
+- [@m-a-x-s-e-e-l-i-g](https://github.com/m-a-x-s-e-e-l-i-g) - [powerBTremover (fork)](https://github.com/m-a-x-s-e-e-l-i-g/powerBTremover)
+- [@RS-DU34](https://github.com/RS-DU34) - [powerBTremover (original)](https://github.com/RS-DU34/powerBTremover)
 
 ## Disclaimer
 

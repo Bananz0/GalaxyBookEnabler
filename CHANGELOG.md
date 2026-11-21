@@ -53,6 +53,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug Fixes
 - Wi-Fi detection now uses hardware vendor IDs (language-independent) for ALL vendors, not just Intel — fixes false-positive "Intel Wi-Fi detected" on some OEM rebrands
+## [Unreleased]
+
+## [3.2.0] - 2026-10-26
+
+### Added
+
+- **Samsung Settings registration** - Writes the service `Parameters` (`Version`, `Interface`) and `SOFTWARE\Samsung\SamsungSettings` identity values that Samsung's own SSSE install and engine write, so Samsung Settings no longer says "the service is not working" on registry-only spoofs ([#94](https://github.com/Bananz0/GalaxyBookEnabler/issues/94), [#51](https://github.com/Bananz0/GalaxyBookEnabler/issues/51), [#99](https://github.com/Bananz0/GalaxyBookEnabler/issues/99), [#123](https://github.com/Bananz0/GalaxyBookEnabler/issues/123))
+  - Thanks [@Minpeach0501](https://github.com/Minpeach0501) for finding the registry workaround, [@kklim0618](https://github.com/kklim0618) for spotting the wrong `Manufacturer` value, and [@JosephSH2003](https://github.com/JosephSH2003) for confirming it on a Galaxy Book3 Pro spoof
+  - Reported by [@Inchgarvie](https://github.com/Inchgarvie), [@kklim0618](https://github.com/kklim0618), [@MaorSS](https://github.com/MaorSS) and [@zoko-fabiol](https://github.com/zoko-fabiol)
+- **Store install fallback** - Store apps install with `--source msstore` and retry once; apps that still fail are logged and opened in the browser on their Microsoft Store page ([#111](https://github.com/Bananz0/GalaxyBookEnabler/issues/111))
+  - Reported by [@leanne-purple](https://github.com/leanne-purple) and [@FoxxoOwO](https://github.com/FoxxoOwO), with winget output from [@tanay-kondapally](https://github.com/tanay-kondapally)
+- Release workflow bumps every version reference (script, `.NOTES`, README badge, PACKAGES.md, CHANGELOG) and pushes the bump on top of the latest `main`
+
+### Changed
+
+- Updated docs for Samsung's official support of non-Samsung Windows 11 PCs ([#100](https://github.com/Bananz0/GalaxyBookEnabler/issues/100))
+  - Multi Control, Second Screen, Storage Share, copy/paste, Continue on other devices and Auto switch Buds are officially supported through Galaxy Connect
+  - Samsung Phone is officially supported from v1.1.19.0
+  - Split Wi-Fi & Bluetooth compatibility into officially supported and enabler-only features
+  - Intel Wi-Fi + Intel Bluetooth requirement now only applies to Quick Share and Camera Share
+
+### Fixed
+
+- Crashes when the Windows user folder has non-ASCII characters; generated scripts and logs are now UTF-8 and the startup task quotes the batch path ([#127](https://github.com/Bananz0/GalaxyBookEnabler/issues/127))
+  - Thanks [@dziugas1959](https://github.com/dziugas1959) for reporting it and suggesting the UTF-8 fix
+- Microsoft Store PowerShell: relaunches in a regular PowerShell 7 when one is installed and only stops when WMI/CIM actually fails ([#124](https://github.com/Bananz0/GalaxyBookEnabler/issues/124))
+  - Thanks [@weslleyrufinow](https://github.com/weslleyrufinow) for the detailed report and the fallback idea
+- Reinstalls kept the default SKU and enclosure type instead of the custom ones from the existing spoof batch
+- Installation health check looked for the config in the wrong folder
+- Nightly regression suite expected the old default model
+
+## [3.1.5] - 2026-03-19
+
+### Added
+
+- **Fully Autonomous installer mode** - Non-interactive installation path with explicit autonomous parameters and documentation
+- **Continuous Regression Suite** - Added `.github/workflows/continuous-regression.yml` for ongoing migration/autonomous regression coverage
+- **Explainer.md** - Added a public command reference for installer, autonomous, and manual configuration workflows
+
+### Changed
+
+- Renamed Samsung Continuity Service to Galaxy Connect
+- Inlined the identity resolver into `Install-GalaxyBookEnabler.ps1`
+- Expanded `-AutonomousModel` to accept family/profile selections in addition to exact model codes
+- Switched model and region selection flow to arrow-key navigation
+- Reworked installed-state and package-manager menus around a unified arrow-key menu renderer
+- Unified the installed-state banner so installer status, health, installed versions, and update status render in a single header box
+- Standardized selector-style naming such as `Book4Ultra` across default BIOS prompts and custom BIOS reporting
+- Refined package name parsing and normalization across installer and autonomous workflows
+- Refactored autonomous/elevation argument handling for safer quoting and consistent forwarding
+- Refactored SSSE driver install flow to prioritize DISM with `pnputil` fallback 
+- Updated SSSE support target to include version 8.0.5.0
+- Streamlined `winget` command arguments and update workflows to use `actions/checkout@v6`
+- Enhanced GeoIP country resolution with a fallback provider and updated US mapping tests
+
+### Fixed
+
+- **Repaired SSSE installation syntax error** that caused GitHub Actions parser failures 
+- Added defensive error handling around `Clear-Host` to avoid host-specific failures
+- Excluded Samsung Internet services from package/service management to reduce login-time issues
+- Improved binary patching reliability for SSSE patch application paths
+- Enhanced installer smoke validation for system model and GBe support service path/status checks
+- Fixed package manager rendering and navigation return paths
+- Added `winget` preflight and timeout handling to avoid silent package-install stalls
+- Forced original Samsung windows service to be disabled and kept logs under 2MB 
+- Fixed package selection logic for Intel Wi-Fi checks
+
+### Documentation
+
+- Documented `config.plist` generation and update flows in `README.md` and `Explainer.md`
+- Updated README for fully autonomous usage and scheduled task behavior 
+- Added MultiPoint audio requirements to README 
+- Added `@Ritel-T` to supporter acknowledgements
+- Thanks to `@MTTMAX` for helping with the Multi Control / Second Screen / Continuity recovery task behavior
+
+### Issues
+
+- Fixes `#86`
+- Helps with `#87`, `#79`, `#78`, `#76`, `#73`, `#59`, and `#47`
 
 ## [3.1.0] - 2026-01-10
 
@@ -435,7 +514,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Scheduled task for startup execution
 - Manual package installation prompts
 - Support for:
-  - Samsung Continuity Service
+  - Galaxy Connect
   - Samsung Account
   - Samsung Cloud Assistant
   - Quick Share
@@ -523,9 +602,12 @@ If you modified QS.bat with custom device names (e.g., different Galaxy Book mod
 
 ---
 
-**Last Updated:** 2025-12-04
+**Last Updated:** 2026-03-12
 
-[unreleased]: https://github.com/Bananz0/GalaxyBookEnabler/compare/v3.0.0...HEAD
+[unreleased]: https://github.com/Bananz0/GalaxyBookEnabler/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/Bananz0/GalaxyBookEnabler/compare/v3.1.5...v3.2.0
+[3.1.5]: https://github.com/Bananz0/GalaxyBookEnabler/compare/v3.1.0...v3.1.5
+[3.1.0]: https://github.com/Bananz0/GalaxyBookEnabler/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/Bananz0/GalaxyBookEnabler/compare/v2.5.0...v3.0.0
 [2.5.0]: https://github.com/Bananz0/GalaxyBookEnabler/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/Bananz0/GalaxyBookEnabler/compare/v2.2.0...v2.4.0
