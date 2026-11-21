@@ -5,6 +5,54 @@ All notable changes to Galaxy Book Enabler will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.0] - 2026-11-05
+
+### Added & Fixed
+- **Universal Wi-Fi & Bluetooth Support for Samsung Continuity (Desktop Enclosure Mode)**:
+  - Reverse-engineered `Commons.dll` (`MCFCommons.Helpers.DriverHelper.DeviceSupportHelper.HasSupportedWiFi`) in Samsung Continuity Service (`WindowsMCFCore`). Discovered that Samsung restricts non-Intel Wi-Fi only on Samsung Laptops (`EnclosureType = 10 / 31`). On Desktop PCs (`EnclosureType = 3`), Samsung explicitly whitelists **all** Wi-Fi adapters (`"All WiFi Drivers are supported for Non-Samsung PC || Desktop PC"`).
+  - Automatically overrides `EnclosureKind = "0x03"` when non-Intel Wi-Fi (MediaTek, Realtek, Qualcomm, AMD RZ-series) is detected. This allows `SystemManufacturer` to remain `"SAMSUNG ELECTRONICS CO., LTD."` permanently without causing Wi-Fi whitelist rejection.
+- **Multi Control Cross-Device P2P Fix (`FamilyMDE`)**:
+  - Automatically writes `FamilyMDE\Settings = 1` in `HKLM\Software\SAMSUNG\SamsungContinuityService\FamilyMDE`.
+  - Fixes Multi Control and Nearby Devices disconnecting or failing device discovery across Galaxy tablets and phones.
+- **Windows Capability & Location Permission Enforcement**:
+  - Grants `Allow` in `CapabilityAccessManager\ConsentStore\location`, `bluetoothSync`, and `radios` for all installed Samsung packages to prevent background proximity discovery blockage.
+
+---
+
+## [3.3.1] - 2026-03-12
+
+### Bug Fixes
+- **Multi Control Init script** — now explicitly stops `SamsungSystemSupportEngine` and restarts `GBeSupportService` before the Samsung wildcard service loop. Previously, the `*Samsung*` wildcard missed `GBeSupportService` (GBE's patched service), leaving Samsung apps showing stale model data (e.g. `960QHA`) after a reboot even though the registry spoof was correct. Service restart order: stop engine → restart GBeSupportService → restart Samsung services.
+
+---
+
+## [3.3.0] - 2026-03-12
+
+### New Device Profiles — Galaxy Book6 (sourced, not guessed)
+- **Galaxy Book6 Ultra** (`960UJH`) — model confirmed via [Samsung.com](https://www.samsung.com/us/computers/galaxy-book/galaxy-book6-series/buy/galaxy-book6-ultra-16-intel-core-ultra-7-1tb-gray-sku-np960ujh-xg2us/)
+- **Galaxy Book6 Pro** (`960XJG`) — model + BIOS code `AMB` confirmed via [Geekbench](https://browser.geekbench.com/ai/v1/374978) (motherboard: `NP960XJG-PS2`)
+- **Galaxy Book6** (`760VJG`) — model confirmed via [Samsung UK](https://www.samsung.com/uk/business/computers/galaxy-book/galaxy-book6-16-inch-ultra-7-16gb-512gb-np760vjg-kg3uk/)
+- Replaces old placeholder profiles (`960XKB`/`960XKA`) which used fabricated model numbers
+- BIOSVersion strings are pattern-matched pending real hardware dumps
+- Total device profiles: **24**
+
+### Bug Fixes (addressing PR #85 code review)
+- **FullyAutonomous mode hang** — `Show-HardwareCompatibility` now skips `Read-Host` when `-FullyAutonomous` is active
+- **Legacy v1.x migration unreachable** — moved legacy `QS.bat` detection to *before* model selection
+- **Wi-Fi generation mis-reported** — removed duplicate device IDs `2723|2725` from Wi-Fi 6 branch
+
+---
+
+## [3.2.0] - 2026-03-11
+
+### Added
+- AMD Ryzen support — `Get-CPUPlatform`, `Get-WifiPlatform`, `Get-BluetoothPlatform` functions
+- `Show-HardwareCompatibility` — pre-install compatibility report with per-feature matrix
+- `Show-ModelSelectionMenu` — groups models by series (Book5/4/3/Legacy), shows AMD profile tip
+- Script scope caches `$script:DetectedCPU/Wifi/Bt` to avoid duplicate PnP scans
+
+### Bug Fixes
+- Wi-Fi detection now uses hardware vendor IDs (language-independent) for ALL vendors, not just Intel — fixes false-positive "Intel Wi-Fi detected" on some OEM rebrands
 ## [Unreleased]
 
 ## [3.2.0] - 2026-10-26
