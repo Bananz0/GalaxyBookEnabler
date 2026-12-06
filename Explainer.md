@@ -222,6 +222,22 @@ These commands resolve OpenCore-ready SMBIOS values directly through the install
 .\Install-GalaxyBookEnabler.ps1 -TestMode -FullyAutonomous -AutonomousAction UninstallAll
 ```
 
+### InstallBudsAutoSwitch
+
+```powershell
+.\Install-GalaxyBookEnabler.ps1 -TestMode -FullyAutonomous -AutonomousAction InstallBudsAutoSwitch
+```
+
+Installs (or refreshes) the PC-side Galaxy Buds auto switch helper as a logon task for the current user. During a normal autonomous `Install`, pass `-AutonomousInstallBudsAutoSwitch:$true` to include it.
+
+### UninstallBudsAutoSwitch
+
+```powershell
+.\Install-GalaxyBookEnabler.ps1 -TestMode -FullyAutonomous -AutonomousAction UninstallBudsAutoSwitch
+```
+
+Stops the helper and removes its logon task and files. `UninstallAll` does this as well.
+
 ## Package Profiles
 
 Valid values for `-AutonomousPackageProfile`:

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Galaxy Buds Auto Switch helper (PC side)** - Optional logon task (`GalaxyBookEnabler-BudsAutoSwitch`) that connects paired Galaxy Buds to the PC when it starts playing audio and routes the sound to them. Fills the gap on hardware where the SSSE auto switch trigger never fires (Issue #125). Offered in STEP 4b of the install, from a new main-menu entry, and through `-AutonomousAction InstallBudsAutoSwitch` / `UninstallBudsAutoSwitch` plus `-AutonomousInstallBudsAutoSwitch`
+- Standalone `tools/BudsAutoSwitch.ps1` (with `-Once` diagnostics) and `tools/Install-BudsAutoSwitch.ps1` for people who only want the helper
+- Installed-state banner shows the Buds helper status
+- `tests/BudsAutoSwitch.Tests.ps1` keeps the embedded helper in sync with `tools/BudsAutoSwitch.ps1`; CI lints `tools/` and dry-runs the new autonomous actions
+
+### Fixed
+
+- Buds helper task registration falls back to `schtasks.exe` when the CIM-based ScheduledTasks module is broken (Issue #124)
+
 ## [3.2.0] - 2026-10-26
 
 ### Added

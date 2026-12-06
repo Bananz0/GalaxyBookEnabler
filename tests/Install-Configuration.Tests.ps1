@@ -33,7 +33,11 @@ function Invoke-AutonomousScript {
     $stderrPath = Join-Path $env:TEMP ("gbe-stderr.{0}.txt" -f [guid]::NewGuid())
 
     try {
-        $process = Start-Process -FilePath $pwsh -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath) + $Arguments) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+        # Quote anything with whitespace so repo paths like "C:\Users\First Last\..." survive Start-Process.
+        $quotedArguments = @(@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath) + $Arguments | ForEach-Object {
+            if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+        })
+        $process = Start-Process -FilePath $pwsh -ArgumentList $quotedArguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
         return [pscustomobject]@{
             ExitCode = $process.ExitCode
             Stdout   = if (Test-Path $stdoutPath) { Get-Content -Path $stdoutPath -Raw } else { '' }
