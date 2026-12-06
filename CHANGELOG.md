@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **SSSE 8.0.5.0 engine crash (0xc0000409)** - The binary patcher now patches every resolved check site instead of only the earliest one. SSSE 8.0.5.0 keeps two guarded sites (primary 0x12CA4 / secondary 0x12E15 and primary 0x68135 / secondary 0x6830F); leaving the second one live crashes the engine at start and Samsung Settings reports "The service is not working". Reported by [@ForUltraplayer](https://github.com/ForUltraplayer) in PR #120, which this supersedes ([#125](https://github.com/Bananz0/GalaxyBookEnabler/issues/125))
+
 ## [3.2.0] - 2026-10-26
 
 ### Added
